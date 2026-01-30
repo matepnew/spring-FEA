@@ -1,4 +1,4 @@
-function generateSpring(length = 100, amplitude = 20, frequency = 0.1, numPoints = 200) {
+function generateString(length = 100, amplitude = 20, frequency = 0.1, numPoints = 200) {
     const points = [];
     for (let i = 0; i < numPoints; i++) {
         const x = (i / numPoints) * length;

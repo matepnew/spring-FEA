@@ -39,7 +39,7 @@ class FEMElement {
 class FEMSolver {
     constructor(geometry, materialProperties = {}) {
         this.geometry = geometry;
-        this.stiffness = materialProperties.stiffness || 0.5;  // Spring stiffness (0-1 range works best)
+        this.stiffness = materialProperties.stiffness || 0.8;  // Higher for yarn-like behavior
         this.youngModulus = materialProperties.youngModulus || 200;
         this.area = materialProperties.area || 1;
         this.elements = [];
@@ -49,9 +49,10 @@ class FEMSolver {
         this.previousGeometry = JSON.parse(JSON.stringify(geometry));
         this.originalGeometry = JSON.parse(JSON.stringify(geometry));
         
-        this.gravity = 0;
-        this.damping = 0.99;  // Velocity damping (0.99 = 1% energy loss per frame)
-        this.constraintIterations = 3;  // How many times to solve constraints per frame
+        this.gravity = 0.3;  // Gravitational acceleration (pixels/frame²)
+        this.damping = 0.95;  // Velocity damping (0.95 = 5% energy loss per frame - more realistic)
+        this.constraintIterations = 5;  // More iterations for stability with higher gravity
+        this.nodeMass = materialProperties.nodeMass || 1.0;  // Mass per node
         
         this.createElements();
         this.strainValues = [];
@@ -75,11 +76,18 @@ class FEMSolver {
         this.previousGeometry[pointIndex].y -= forceY;
     }
     
-    update() {
+    update(fixedNodes = new Set(), stringIdx = 0) {
         const n = this.deformedGeometry.length;
         
         // STEP 1: Verlet Integration - Update positions based on velocity
-        for (let i = 1; i < n; i++) {  // Skip first node (anchored)
+        for (let i = 0; i < n; i++) {
+            const nodeKey = `${stringIdx}_${i}`;
+            
+            // Skip fixed nodes
+            if (fixedNodes.has(nodeKey)) {
+                continue;
+            }
+            
             const currentX = this.deformedGeometry[i].x;
             const currentY = this.deformedGeometry[i].y;
             
@@ -106,11 +114,14 @@ class FEMSolver {
             this.deformedGeometry[i].y = newY;
         }
         
-        // STEP 2: Keep first node fixed
-        this.deformedGeometry[0].x = this.geometry[0].x;
-        this.deformedGeometry[0].y = this.geometry[0].y;
-        this.previousGeometry[0].x = this.geometry[0].x;
-        this.previousGeometry[0].y = this.geometry[0].y;
+        // STEP 2: Keep first node fixed if it's in fixedNodes
+        const firstNodeKey = `${stringIdx}_0`;
+        if (fixedNodes.has(firstNodeKey)) {
+            this.deformedGeometry[0].x = this.geometry[0].x;
+            this.deformedGeometry[0].y = this.geometry[0].y;
+            this.previousGeometry[0].x = this.geometry[0].x;
+            this.previousGeometry[0].y = this.geometry[0].y;
+        }
         
         // STEP 3: Apply distance constraints (keep spring segments at correct length)
         // Run multiple times for stability
@@ -140,20 +151,29 @@ class FEMSolver {
                 const correctionY = dy * difference * 0.5;
                 
                 // Apply correction (move both nodes toward each other)
-                // But don't move the first node (it's anchored)
-                if (i > 0) {
+                // But don't move fixed nodes
+                const node1Key = `${stringIdx}_${i}`;
+                const node2Key = `${stringIdx}_${i + 1}`;
+                const node1Fixed = fixedNodes.has(node1Key);
+                const node2Fixed = fixedNodes.has(node2Key);
+                
+                if (!node1Fixed) {
                     node1.x += correctionX;
                     node1.y += correctionY;
                 }
                 
-                node2.x -= correctionX;
-                node2.y -= correctionY;
+                if (!node2Fixed) {
+                    node2.x -= correctionX;
+                    node2.y -= correctionY;
+                }
             }
         }
         
-        // STEP 4: Re-anchor first node
-        this.deformedGeometry[0].x = this.geometry[0].x;
-        this.deformedGeometry[0].y = this.geometry[0].y;
+        // STEP 4: Re-anchor first node only if it's fixed
+        if (fixedNodes.has(firstNodeKey)) {
+            this.deformedGeometry[0].x = this.geometry[0].x;
+            this.deformedGeometry[0].y = this.geometry[0].y;
+        }
         
         // STEP 5: Calculate strain for visualization
         this.strainValues = [];
